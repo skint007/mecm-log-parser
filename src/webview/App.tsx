@@ -1,6 +1,5 @@
 import { useReducer, useEffect, useMemo, useCallback, useRef } from 'react';
-import type { HostToWebviewMessage, LogEntry } from '../shared/types.js';
-import { Severity } from '../shared/types.js';
+import type { HostToWebviewMessage } from '../shared/types.js';
 import type { FilterPreset } from '../shared/filterPreset.js';
 import { useReadySignal, useVsCodeApi } from './hooks/useVsCodeApi.js';
 import { LogTable, type LogTableHandle } from './components/LogTable.js';
@@ -64,23 +63,6 @@ export function App() {
   }, [vscodeApi]);
 
   // -------------------------------------------------------------------------
-  // Keyboard navigation: F8 / Shift+F8 → next / prev error
-  //                      Alt+F8 / Shift+Alt+F8 → next / prev warning
-  // -------------------------------------------------------------------------
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'F8') return;
-      e.preventDefault();
-      const severity = e.altKey ? Severity.Warning : Severity.Error;
-      const direction = e.shiftKey ? 'prev' : 'next';
-      logTableRef.current?.navigateTo(direction, severity);
-    }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  // -------------------------------------------------------------------------
   // Derived data
   // -------------------------------------------------------------------------
 
@@ -113,7 +95,6 @@ export function App() {
 
   const handleTabChange = useCallback((tab: string) => {
     dispatch({ type: 'selectTab', tab });
-    logTableRef.current?.clearSelection();
   }, []);
 
   const handleTabClose = useCallback((filePath: string) => {
@@ -141,13 +122,12 @@ export function App() {
     logTableRef.current?.exportCsv();
   }, []);
 
-  const handleEntrySelected = useCallback((entry: LogEntry | null) => {
-    dispatch({ type: 'selectEntry', id: entry?.id ?? null });
+  const handleSelect = useCallback((id: string | null) => {
+    dispatch({ type: 'selectEntry', id });
   }, []);
 
   const handleDetailClose = useCallback(() => {
     dispatch({ type: 'selectEntry', id: null });
-    logTableRef.current?.clearSelection();
   }, []);
 
   // -------------------------------------------------------------------------
@@ -200,7 +180,8 @@ export function App() {
             filterPreset={filterPreset}
             columnFilters={columnFilters}
             onColumnFilterClick={handleColumnFilterClick}
-            onEntrySelected={handleEntrySelected}
+            selectedId={selectedId}
+            onSelect={handleSelect}
           />
         </div>
         {selectedEntry && (

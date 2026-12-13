@@ -55,8 +55,6 @@ function applyVsCodeTheme(el: HTMLElement) {
 
 export interface LogTableHandle {
   exportCsv(): void;
-  navigateTo(direction: 'next' | 'prev', severity?: Severity): void;
-  clearSelection(): void;
 }
 
 interface LogTableProps {
@@ -66,12 +64,15 @@ interface LogTableProps {
   filterPreset?: FilterPreset;
   columnFilters?: Record<string, string>;
   onColumnFilterClick?: (field: string, value: string) => void;
-  onEntrySelected?: (entry: LogEntry | null) => void;
+  /** Id of the selected entry. The grid mirrors it; the caller owns it. */
+  selectedId: string | null;
+  /** Reports user selection changes; feed the id back through `selectedId`. */
+  onSelect?: (id: string | null) => void;
 }
 
 export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
   function LogTable(
-    { entries, quickFilterText, showLogFileColumn, filterPreset, columnFilters, onColumnFilterClick, onEntrySelected },
+    { entries, quickFilterText, showLogFileColumn, filterPreset, columnFilters, onColumnFilterClick, selectedId, onSelect },
     ref
   ) {
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -80,8 +81,8 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
     // Stable refs so callbacks don't cause re-memoization of column defs
     const onColumnFilterClickRef = useRef(onColumnFilterClick);
     onColumnFilterClickRef.current = onColumnFilterClick;
-    const onEntrySelectedRef = useRef(onEntrySelected);
-    onEntrySelectedRef.current = onEntrySelected;
+    const onSelectRef = useRef(onSelect);
+    onSelectRef.current = onSelect;
 
     useEffect(() => {
       if (wrapperRef.current) {
@@ -110,22 +111,37 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
 
     const onSelectionChanged = useCallback(() => {
       const rows = gridApi?.getSelectedRows() ?? [];
-      onEntrySelectedRef.current?.(rows[0] ?? null);
+      onSelectRef.current?.(rows[0]?.id ?? null);
     }, [gridApi]);
 
-    useImperativeHandle(ref, () => ({
-      exportCsv() {
-        gridApi?.exportDataAsCsv({ fileName: 'mecm-log-export.csv' });
-      },
-      navigateTo(direction, severity) {
-        if (!gridApi) return;
+    // Mirror the caller's selectedId into the grid. Re-run when rows change so a
+    // selection kept across a refresh lands on the new row node.
+    useEffect(() => {
+      if (!gridApi) return;
+      if (selectedId === null) {
+        gridApi.deselectAll();
+        return;
+      }
+      const node = gridApi.getRowNode(selectedId);
+      if (node && !node.isSelected()) {
+        node.setSelected(true, true);
+      }
+    }, [gridApi, selectedId, entries]);
 
-        const focused = gridApi.getFocusedCell();
+    // Keyboard navigation: F8 / Shift+F8 → next / prev error
+    //                      Alt+F8 / Shift+Alt+F8 → next / prev warning
+    // Moves cell focus only; selection is unchanged.
+    useEffect(() => {
+      if (!gridApi) return;
+      const api = gridApi;
+
+      function navigateTo(direction: 'next' | 'prev', severity: Severity) {
+        const focused = api.getFocusedCell();
         const currentRowIndex = focused?.rowIndex ?? -1;
 
         const matches: number[] = [];
-        gridApi.forEachNodeAfterFilterAndSort(node => {
-          if (node.rowIndex !== null && (!severity || node.data?.severity === severity)) {
+        api.forEachNodeAfterFilterAndSort(node => {
+          if (node.rowIndex !== null && node.data?.severity === severity) {
             matches.push(node.rowIndex);
           }
         });
@@ -141,11 +157,22 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
             matches[matches.length - 1];
         }
 
-        gridApi.ensureIndexVisible(targetIndex, 'middle');
-        gridApi.setFocusedCell(targetIndex, 'timestampDisplay');
-      },
-      clearSelection() {
-        gridApi?.deselectAll();
+        api.ensureIndexVisible(targetIndex, 'middle');
+        api.setFocusedCell(targetIndex, 'timestampDisplay');
+      }
+
+      function onKeyDown(e: KeyboardEvent) {
+        if (e.key !== 'F8') return;
+        e.preventDefault();
+        navigateTo(e.shiftKey ? 'prev' : 'next', e.altKey ? Severity.Warning : Severity.Error);
+      }
+      document.addEventListener('keydown', onKeyDown);
+      return () => document.removeEventListener('keydown', onKeyDown);
+    }, [gridApi]);
+
+    useImperativeHandle(ref, () => ({
+      exportCsv() {
+        gridApi?.exportDataAsCsv({ fileName: 'mecm-log-export.csv' });
       },
     }), [gridApi]);
 
