@@ -1,9 +1,21 @@
-import { LogEntry } from '../../shared/types.js';
+import { LogEntry, Severity } from '../../shared/types.js';
 import { isModernFormatLine, parseModernLine } from './modernFormat.js';
+
+export interface ParseOptions {
+  /** Keep at most this many entries from the start of the file. 0 = no limit. */
+  maxEntries?: number;
+}
+
+export interface SeverityCounts {
+  errors: number;
+  warnings: number;
+}
 
 export interface ParseResult {
   entries: LogEntry[];
   skippedLines: number;
+  /** Counts over the kept entries (after maxEntries is applied). */
+  counts: SeverityCounts;
 }
 
 /**
@@ -14,8 +26,12 @@ export interface ParseResult {
  * - CRLF line endings
  * - Multi-line log messages (continuation lines without metadata)
  * - Truncated/partial lines (skipped silently)
+ * - Capping the result at `maxEntries`
  */
-export function parseLogContent(content: string): ParseResult {
+export function parseLogContent(
+  content: string,
+  { maxEntries = 0 }: ParseOptions = {}
+): ParseResult {
   // Normalise: strip BOM, normalise line endings
   const normalised = content
     .replace(/^\uFEFF/, '')
@@ -64,5 +80,12 @@ export function parseLogContent(content: string): ParseResult {
 
   flushPending();
 
-  return { entries, skippedLines };
+  const kept = maxEntries > 0 ? entries.slice(0, maxEntries) : entries;
+  const counts: SeverityCounts = { errors: 0, warnings: 0 };
+  for (const entry of kept) {
+    if (entry.severity === Severity.Error) counts.errors++;
+    else if (entry.severity === Severity.Warning) counts.warnings++;
+  }
+
+  return { entries: kept, skippedLines, counts };
 }

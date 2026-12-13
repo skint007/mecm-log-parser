@@ -1,27 +1,26 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { readLogFile } from '../utils/fileHandler.js';
-import { parseLogContent } from '../parser/mecmParser.js';
-import { Severity } from '../../shared/types.js';
+import { parseLogContent, type ParseResult, type SeverityCounts } from '../parser/mecmParser.js';
 import { parseFilterPreset } from '../../shared/filterPreset.js';
 import type {
   HostToWebviewMessage,
   WebviewToHostMessage,
 } from '../../shared/types.js';
 
-interface FileStats {
-  total: number;
-  errors: number;
-  warnings: number;
+/** Host-side state for one log file open in the panel, keyed by fsPath. */
+interface OpenFile {
+  /** Set once a read succeeds; drives the status bar. */
+  stats?: SeverityCounts & { total: number };
+  /** Live-refresh watcher, set after the first successful load. */
+  watcher?: vscode.Disposable;
 }
 
 export class LogViewerProvider {
   private panel: vscode.WebviewPanel | undefined;
   private isReady = false;
   private pendingUris: vscode.Uri[] = [];
-  private loadedPaths = new Set<string>();
-  private watchers = new Map<string, vscode.Disposable>();
-  private fileStats = new Map<string, FileStats>();
+  private openFiles = new Map<string, OpenFile>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -33,7 +32,7 @@ export class LogViewerProvider {
    * Already-open files are skipped; new files are added as tabs.
    */
   async openLogFiles(uris: vscode.Uri[]): Promise<void> {
-    const newUris = uris.filter(u => !this.loadedPaths.has(u.fsPath));
+    const newUris = uris.filter(u => !this.openFiles.has(u.fsPath));
 
     if (!this.panel) {
       this.createPanel();
@@ -41,9 +40,9 @@ export class LogViewerProvider {
       this.panel.reveal();
     }
 
-    // Mark paths as loading immediately to prevent duplicate loads
+    // Record paths immediately so a second open while loading is a no-op
     for (const uri of newUris) {
-      this.loadedPaths.add(uri.fsPath);
+      this.openFiles.set(uri.fsPath, {});
     }
 
     if (newUris.length === 0) {
@@ -51,7 +50,7 @@ export class LogViewerProvider {
     }
 
     if (this.isReady) {
-      await this.loadFiles(newUris);
+      await this.addFiles(newUris);
     } else {
       this.pendingUris.push(...newUris);
     }
@@ -85,10 +84,10 @@ export class LogViewerProvider {
           this.isReady = true;
           const pending = this.pendingUris.splice(0);
           if (pending.length > 0) {
-            await this.loadFiles(pending);
+            await this.addFiles(pending);
           }
         } else if (message.type === 'closeFile') {
-          this.handleCloseFile(message.filePath);
+          this.closeFile(message.filePath);
         } else if (message.type === 'openFiles') {
           const uris = message.paths.map(p => vscode.Uri.file(p));
           await this.openLogFiles(uris);
@@ -100,21 +99,24 @@ export class LogViewerProvider {
       this.panel = undefined;
       this.isReady = false;
       this.pendingUris = [];
-      this.loadedPaths.clear();
-      this.fileStats.clear();
-      this.statusBar.hide();
-      for (const w of this.watchers.values()) {
-        w.dispose();
+      for (const file of this.openFiles.values()) {
+        file.watcher?.dispose();
       }
-      this.watchers.clear();
+      this.openFiles.clear();
+      this.statusBar.hide();
     });
   }
 
-  private async loadFiles(uris: vscode.Uri[]): Promise<void> {
-    await Promise.all(uris.map(uri => this.loadFile(uri)));
+  private post(message: HostToWebviewMessage): void {
+    void this.panel?.webview.postMessage(message);
   }
 
-  private async loadFile(uri: vscode.Uri): Promise<void> {
+  private async addFiles(uris: vscode.Uri[]): Promise<void> {
+    await Promise.all(uris.map(uri => this.addFile(uri)));
+  }
+
+  /** First load of a file: parse with progress, send `addFile`, start watching. */
+  private async addFile(uri: vscode.Uri): Promise<void> {
     const filePath = uri.fsPath;
     const fileName = path.basename(filePath);
 
@@ -130,58 +132,65 @@ export class LogViewerProvider {
           cancellable: false,
         },
         async () => {
-          const config = vscode.workspace.getConfiguration('mecmLogViewer');
-          const maxEntries = config.get<number>('maxEntries', 0);
-
-          const content = await readLogFile(uri);
-          let { entries, skippedLines } = parseLogContent(content);
-
-          if (maxEntries > 0 && entries.length > maxEntries) {
-            entries = entries.slice(0, maxEntries);
+          const result = await this.readFile(uri);
+          if (!result) {
+            return;
           }
 
-          this.fileStats.set(filePath, {
-            total: entries.length,
-            errors: entries.filter(e => e.severity === Severity.Error).length,
-            warnings: entries.filter(e => e.severity === Severity.Warning).length,
-          });
-          this.updateStatusBar();
-
-          const defaultFilterPreset = parseFilterPreset(config.get('defaultSeverityFilter'));
-
-          const msg: HostToWebviewMessage = {
+          const config = vscode.workspace.getConfiguration('mecmLogViewer');
+          this.post({
             type: 'addFile',
             fileName,
             filePath,
-            entries,
-            defaultFilterPreset,
-            skippedLines,
-          };
-          this.panel?.webview.postMessage(msg);
-          this.setupWatcher(uri);
+            entries: result.entries,
+            defaultFilterPreset: parseFilterPreset(config.get('defaultSeverityFilter')),
+            skippedLines: result.skippedLines,
+          });
+          this.watch(uri);
 
-          if (skippedLines > 0) {
+          if (result.skippedLines > 0) {
             void vscode.window.showInformationMessage(
-              `${fileName}: ${skippedLines} line(s) could not be parsed and were skipped.`
+              `${fileName}: ${result.skippedLines} line(s) could not be parsed and were skipped.`
             );
           }
         }
       );
     } catch (err) {
-      const msg: HostToWebviewMessage = {
-        type: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      };
-      this.panel?.webview.postMessage(msg);
-      void vscode.window.showErrorMessage(
-        err instanceof Error ? err.message : String(err)
-      );
+      // Forget the file so opening it again retries the load.
+      this.openFiles.delete(filePath);
+      const message = err instanceof Error ? err.message : String(err);
+      this.post({ type: 'error', message });
+      void vscode.window.showErrorMessage(message);
     }
   }
 
-  private setupWatcher(uri: vscode.Uri): void {
+  /**
+   * Reads and parses a file, then records its stats and updates the status bar.
+   * Shared by first load and live refresh. Returns undefined when the file was
+   * closed or the panel disposed while reading.
+   *
+   * @throws FileReadError if the file cannot be read.
+   */
+  private async readFile(uri: vscode.Uri): Promise<ParseResult | undefined> {
+    const config = vscode.workspace.getConfiguration('mecmLogViewer');
+    const content = await readLogFile(uri);
+    const result = parseLogContent(content, { maxEntries: config.get<number>('maxEntries', 0) });
+
+    const file = this.openFiles.get(uri.fsPath);
+    if (!this.panel || !file) {
+      return undefined;
+    }
+
+    file.stats = { total: result.entries.length, ...result.counts };
+    this.updateStatusBar();
+    return result;
+  }
+
+  /** Re-reads the file on change (debounced) and sends `refreshFile`. */
+  private watch(uri: vscode.Uri): void {
     const filePath = uri.fsPath;
-    if (this.watchers.has(filePath)) {
+    const file = this.openFiles.get(filePath);
+    if (!file || file.watcher) {
       return;
     }
 
@@ -194,74 +203,48 @@ export class LogViewerProvider {
 
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const onChange = () => {
+    watcher.onDidChange(() => {
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(async () => {
-        if (!this.panel) {
-          return;
-        }
-        try {
-          const config = vscode.workspace.getConfiguration('mecmLogViewer');
-          const maxEntries = config.get<number>('maxEntries', 0);
-
-          const content = await readLogFile(uri);
-          let { entries } = parseLogContent(content);
-
-          if (maxEntries > 0 && entries.length > maxEntries) {
-            entries = entries.slice(0, maxEntries);
-          }
-
-          this.fileStats.set(filePath, {
-            total: entries.length,
-            errors: entries.filter(e => e.severity === Severity.Error).length,
-            warnings: entries.filter(e => e.severity === Severity.Warning).length,
-          });
-          this.updateStatusBar();
-
-          const msg: HostToWebviewMessage = {
-            type: 'refreshFile',
-            filePath,
-            entries,
-          };
-          this.panel.webview.postMessage(msg);
-        } catch {
-          // Silently ignore refresh errors (e.g. file temporarily locked)
-        }
+      debounceTimer = setTimeout(() => {
+        this.readFile(uri).then(
+          result => {
+            if (result) {
+              this.post({ type: 'refreshFile', filePath, entries: result.entries });
+            }
+          },
+          // Ignore refresh errors (e.g. file temporarily locked); the next change retries.
+          () => undefined
+        );
       }, 500);
-    };
+    });
 
-    watcher.onDidChange(onChange);
-
-    this.watchers.set(filePath, {
+    file.watcher = {
       dispose: () => {
         clearTimeout(debounceTimer);
         watcher.dispose();
       },
-    });
+    };
   }
 
-  private handleCloseFile(filePath: string): void {
-    this.loadedPaths.delete(filePath);
-    this.fileStats.delete(filePath);
+  private closeFile(filePath: string): void {
+    this.openFiles.get(filePath)?.watcher?.dispose();
+    this.openFiles.delete(filePath);
     this.updateStatusBar();
-    const watcher = this.watchers.get(filePath);
-    if (watcher) {
-      watcher.dispose();
-      this.watchers.delete(filePath);
-    }
   }
 
   private updateStatusBar(): void {
-    if (this.fileStats.size === 0) {
-      this.statusBar.hide();
-      return;
-    }
-
-    let total = 0, errors = 0, warnings = 0;
-    for (const stats of this.fileStats.values()) {
+    let loaded = 0, total = 0, errors = 0, warnings = 0;
+    for (const { stats } of this.openFiles.values()) {
+      if (!stats) continue;
+      loaded++;
       total += stats.total;
       errors += stats.errors;
       warnings += stats.warnings;
+    }
+
+    if (loaded === 0) {
+      this.statusBar.hide();
+      return;
     }
 
     this.statusBar.text =
