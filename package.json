@@ -4,6 +4,11 @@
   "description": "Parse and display MECM/SCCM log files in an interactive AG Grid table.",
   "version": "2.1.2",
   "publisher": "skint007",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/skint007/mecm-log-parser.git"
+  },
   "engines": {
     "vscode": "^1.96.0"
   },
