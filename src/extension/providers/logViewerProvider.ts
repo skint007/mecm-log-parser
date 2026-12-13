@@ -32,7 +32,9 @@ export class LogViewerProvider {
    * Already-open files are skipped; new files are added as tabs.
    */
   async openLogFiles(uris: vscode.Uri[]): Promise<void> {
-    const newUris = uris.filter(u => !this.openFiles.has(u.fsPath));
+    // Dedupe by path so one request never starts two loads sharing one record
+    const byPath = new Map(uris.map(u => [u.fsPath, u]));
+    const newUris = [...byPath.values()].filter(u => !this.openFiles.has(u.fsPath));
 
     if (!this.panel) {
       this.createPanel();
@@ -157,14 +159,14 @@ export class LogViewerProvider {
         }
       );
     } catch (err) {
-      // Forget the file so opening it again retries the load, unless a newer
-      // open (after a panel close) has already replaced this record.
+      const message = err instanceof Error ? err.message : String(err);
+      void vscode.window.showErrorMessage(message);
+      // Forget the file so opening it again retries the load. Skip if a newer
+      // open (after a panel close) has replaced this record or the panel.
       if (this.openFiles.get(filePath) === file) {
         this.openFiles.delete(filePath);
+        this.post({ type: 'error', message });
       }
-      const message = err instanceof Error ? err.message : String(err);
-      this.post({ type: 'error', message });
-      void vscode.window.showErrorMessage(message);
     }
   }
 

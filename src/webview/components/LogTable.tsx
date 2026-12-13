@@ -109,24 +109,29 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
       void gridApi.setFilterModel(Object.keys(model).length > 0 ? model : null);
     }, [gridApi, filterPreset, columnFilters]);
 
+    // Last id the grid and the caller agreed on. If the grid's selection differs
+    // from it, the user has clicked and AG Grid's async selectionChanged is
+    // still on its way, so the sync effect must not overwrite that click.
+    const syncedIdRef = useRef<string | null>(null);
+
     const onSelectionChanged = useCallback(() => {
-      const rows = gridApi?.getSelectedRows() ?? [];
-      onSelectRef.current?.(rows[0]?.id ?? null);
+      const id = gridApi?.getSelectedRows()[0]?.id ?? null;
+      syncedIdRef.current = id;
+      onSelectRef.current?.(id);
     }, [gridApi]);
 
     // Mirror the caller's selectedId into the grid. Not keyed on `entries`:
-    // getRowId keeps selection across rowData updates, and re-applying on a
-    // refresh could undo a click whose async selectionChanged hasn't fired yet.
+    // getRowId keeps selection across rowData updates.
     useEffect(() => {
       if (!gridApi) return;
+      const gridId = gridApi.getSelectedRows()[0]?.id ?? null;
+      if (gridId === selectedId || gridId !== syncedIdRef.current) return;
+      syncedIdRef.current = selectedId;
       if (selectedId === null) {
         gridApi.deselectAll();
         return;
       }
-      const node = gridApi.getRowNode(selectedId);
-      if (node && !node.isSelected()) {
-        node.setSelected(true, true);
-      }
+      gridApi.getRowNode(selectedId)?.setSelected(true, true);
     }, [gridApi, selectedId]);
 
     // Keyboard navigation: F8 / Shift+F8 → next / prev error
