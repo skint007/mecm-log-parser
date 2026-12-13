@@ -1,145 +1,41 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useReducer, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { HostToWebviewMessage, LogEntry } from '../shared/types.js';
 import { Severity } from '../shared/types.js';
-import { useReadySignal, useVsCodeApi } from './hooks/useVsCodeApi.js';
 import type { FilterPreset } from '../shared/filterPreset.js';
+import { useReadySignal, useVsCodeApi } from './hooks/useVsCodeApi.js';
 import { LogTable, type LogTableHandle } from './components/LogTable.js';
 import { Toolbar } from './components/Toolbar.js';
 import { TabBar, type FileTab } from './components/TabBar.js';
 import { EntryDetail } from './components/EntryDetail.js';
-
-interface FileData {
-  fileName: string;
-  entries: LogEntry[];
-  defaultFilterPreset: FilterPreset;
-}
+import {
+  viewerReducer,
+  initialViewerState,
+  activeEntries as selectActiveEntries,
+  MERGED_TAB,
+} from './viewerState.js';
 
 export function App() {
   useReadySignal();
   const vscodeApi = useVsCodeApi();
-
-  // Map from filePath → file data
-  const [files, setFiles] = useState<Map<string, FileData>>(new Map());
-  const [activeTab, setActiveTab] = useState<string>('');   // filePath or 'merged'
-  const [search, setSearch] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Phase 3 state
-  const [filterPreset, setFilterPreset] = useState<FilterPreset>('all');
-  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  const [state, dispatch] = useReducer(viewerReducer, initialViewerState);
+  const { files, activeTab, search, filterPreset, columnFilters, selectedId, errorMessage } = state;
   const logTableRef = useRef<LogTableHandle>(null);
 
-  // Phase 4 state
-  const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null);
-
-  // Stable ref for files — used in callbacks that need current files without deps
-  const filesRef = useRef(files);
-  filesRef.current = files;
-
   // -------------------------------------------------------------------------
-  // Message handling
+  // Host messages go straight into the reducer
   // -------------------------------------------------------------------------
 
   useEffect(() => {
     function handleMessage(event: MessageEvent<HostToWebviewMessage>) {
-      const msg = event.data;
-
-      if (msg.type === 'addFile') {
-        const tagged: LogEntry[] = msg.entries.map(e => ({
-          ...e,
-          id: `${msg.filePath}:${e.id}`,
-          logFile: msg.fileName,
-        }));
-        const { defaultFilterPreset } = msg;
-        const isFirstFile = files.size === 0;
-        setFiles(prev => {
-          const next = new Map(prev);
-          next.set(msg.filePath, { fileName: msg.fileName, entries: tagged, defaultFilterPreset });
-          return next;
-        });
-        // Auto-activate the first file to arrive
-        setActiveTab(prev => prev === '' ? msg.filePath : prev);
-        // Apply default filter preset for the first file
-        if (isFirstFile) {
-          setFilterPreset(defaultFilterPreset);
-        }
-
-      } else if (msg.type === 'refreshFile') {
-        setFiles(prev => {
-          const existing = prev.get(msg.filePath);
-          if (!existing) {
-            return prev;
-          }
-          const tagged: LogEntry[] = msg.entries.map(e => ({
-            ...e,
-            id: `${msg.filePath}:${e.id}`,
-            logFile: existing.fileName,
-          }));
-          const next = new Map(prev);
-          next.set(msg.filePath, { ...existing, entries: tagged });
-          return next;
-        });
-
-      } else if (msg.type === 'removeFile') {
-        setFiles(prev => {
-          const next = new Map(prev);
-          next.delete(msg.filePath);
-          return next;
-        });
-        setActiveTab(prev => {
-          if (prev !== msg.filePath) {
-            return prev;
-          }
-          const remaining = [...files.keys()].filter(k => k !== msg.filePath);
-          if (remaining.length >= 2) {
-            return 'merged';
-          }
-          return remaining[0] ?? '';
-        });
-
-      } else if (msg.type === 'error') {
-        setErrorMessage(msg.message);
-      }
+      dispatch(event.data);
     }
-
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [files]);
-
-  // -------------------------------------------------------------------------
-  // Close tab (initiated from TabBar via custom event)
-  // -------------------------------------------------------------------------
-
-  useEffect(() => {
-    function handleCloseTab(e: Event) {
-      const filePath = (e as CustomEvent<string>).detail;
-      setFiles(prev => {
-        const next = new Map(prev);
-        next.delete(filePath);
-        return next;
-      });
-      setActiveTab(prev => {
-        if (prev !== filePath) {
-          return prev;
-        }
-        const remaining = [...files.keys()].filter(k => k !== filePath);
-        if (remaining.length >= 2) {
-          return 'merged';
-        }
-        return remaining[0] ?? '';
-      });
-    }
-
-    window.addEventListener('closeFileTab', handleCloseTab);
-    return () => window.removeEventListener('closeFileTab', handleCloseTab);
-  }, [files]);
+  }, []);
 
   // -------------------------------------------------------------------------
   // Drag-and-drop files onto the panel
   // -------------------------------------------------------------------------
-
-  const vscodeApiRef = useRef(vscodeApi);
-  vscodeApiRef.current = vscodeApi;
 
   useEffect(() => {
     function onDragOver(e: DragEvent) {
@@ -155,7 +51,7 @@ export function App() {
         }
       }
       if (paths.length > 0) {
-        vscodeApiRef.current.postMessage({ type: 'openFiles', paths });
+        vscodeApi.postMessage({ type: 'openFiles', paths });
       }
     }
 
@@ -165,7 +61,7 @@ export function App() {
       document.removeEventListener('dragover', onDragOver);
       document.removeEventListener('drop', onDrop);
     };
-  }, []);
+  }, [vscodeApi]);
 
   // -------------------------------------------------------------------------
   // Keyboard navigation: F8 / Shift+F8 → next / prev error
@@ -198,44 +94,47 @@ export function App() {
     [files]
   );
 
-  const activeEntries: LogEntry[] = useMemo(() => {
-    if (activeTab === 'merged') {
-      const all = [...files.values()].flatMap(f => f.entries);
-      all.sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
-      return all;
-    }
-    return files.get(activeTab)?.entries ?? [];
-  }, [files, activeTab]);
+  const activeEntries = useMemo(
+    () => selectActiveEntries({ files, activeTab }),
+    [files, activeTab]
+  );
 
-  const activeFileName = useMemo(() => {
-    if (activeTab === 'merged') return 'Merged view';
-    return files.get(activeTab)?.fileName ?? '';
-  }, [files, activeTab]);
+  const selectedEntry = useMemo(
+    () => (selectedId === null ? null : activeEntries.find(e => e.id === selectedId) ?? null),
+    [activeEntries, selectedId]
+  );
+
+  const activeFileName =
+    activeTab === MERGED_TAB ? 'Merged view' : files.get(activeTab)?.fileName ?? '';
+
+  // -------------------------------------------------------------------------
+  // UI callbacks
+  // -------------------------------------------------------------------------
 
   const handleTabChange = useCallback((tab: string) => {
-    setActiveTab(tab);
-    setSearch('');
-    const defaultPreset = filesRef.current.get(tab)?.defaultFilterPreset ?? 'all';
-    setFilterPreset(defaultPreset);
-    setColumnFilters({});
-    setSelectedEntry(null);
+    dispatch({ type: 'selectTab', tab });
     logTableRef.current?.clearSelection();
   }, []);
 
+  const handleTabClose = useCallback((filePath: string) => {
+    dispatch({ type: 'closeFile', filePath });
+    vscodeApi.postMessage({ type: 'closeFile', filePath });
+  }, [vscodeApi]);
+
+  const handleSearchChange = useCallback((search: string) => {
+    dispatch({ type: 'setSearch', search });
+  }, []);
+
+  const handleFilterPresetChange = useCallback((preset: FilterPreset) => {
+    dispatch({ type: 'setFilterPreset', preset });
+  }, []);
+
   const handleColumnFilterClick = useCallback((field: string, value: string) => {
-    setColumnFilters(prev => {
-      const next = { ...prev };
-      if (next[field] === value) {
-        delete next[field];   // toggle off
-      } else {
-        next[field] = value;  // toggle on
-      }
-      return next;
-    });
+    dispatch({ type: 'toggleColumnFilter', field, value });
   }, []);
 
   const handleClearColumnFilters = useCallback(() => {
-    setColumnFilters({});
+    dispatch({ type: 'clearColumnFilters' });
   }, []);
 
   const handleExportCsv = useCallback(() => {
@@ -243,11 +142,11 @@ export function App() {
   }, []);
 
   const handleEntrySelected = useCallback((entry: LogEntry | null) => {
-    setSelectedEntry(entry);
+    dispatch({ type: 'selectEntry', id: entry?.id ?? null });
   }, []);
 
   const handleDetailClose = useCallback(() => {
-    setSelectedEntry(null);
+    dispatch({ type: 'selectEntry', id: null });
     logTableRef.current?.clearSelection();
   }, []);
 
@@ -274,20 +173,19 @@ export function App() {
 
   return (
     <div className="app-root">
-      {tabs.length >= 1 && (
-        <TabBar
-          tabs={tabs}
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-        />
-      )}
+      <TabBar
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        onTabClose={handleTabClose}
+      />
       <Toolbar
         fileName={activeFileName}
         entryCount={activeEntries.length}
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={handleSearchChange}
         filterPreset={filterPreset}
-        onFilterPresetChange={setFilterPreset}
+        onFilterPresetChange={handleFilterPresetChange}
         columnFilters={columnFilters}
         onClearColumnFilters={handleClearColumnFilters}
         onExportCsv={handleExportCsv}
@@ -298,7 +196,7 @@ export function App() {
             ref={logTableRef}
             entries={activeEntries}
             quickFilterText={search}
-            showLogFileColumn={activeTab === 'merged'}
+            showLogFileColumn={activeTab === MERGED_TAB}
             filterPreset={filterPreset}
             columnFilters={columnFilters}
             onColumnFilterClick={handleColumnFilterClick}

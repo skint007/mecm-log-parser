@@ -22,7 +22,7 @@ export interface LogEntry {
   sourceFile: string;
   /** Execution context, usually empty string. */
   context: string;
-  /** Basename of the log file this entry came from — set by the webview for merged view. */
+  /** Basename of the log file this entry came from. Set by the webview's viewer state for the merged view. */
   logFile?: string;
 }
 
@@ -47,11 +47,6 @@ export interface RefreshFileMessage {
   entries: LogEntry[];
 }
 
-export interface RemoveFileMessage {
-  type: 'removeFile';
-  filePath: string;
-}
-
 export interface ErrorMessage {
   type: 'error';
   message: string;
@@ -60,7 +55,6 @@ export interface ErrorMessage {
 export type HostToWebviewMessage =
   | AddFileMessage
   | RefreshFileMessage
-  | RemoveFileMessage
   | ErrorMessage;
 
 // ---------------------------------------------------------------------------
