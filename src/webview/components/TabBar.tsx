@@ -1,4 +1,4 @@
-import { useVsCodeApi } from '../hooks/useVsCodeApi.js';
+import { MERGED_TAB } from '../viewerState.js';
 
 export interface FileTab {
   filePath: string;
@@ -8,29 +8,25 @@ export interface FileTab {
 
 interface TabBarProps {
   tabs: FileTab[];
-  activeTab: string; // filePath or 'merged'
+  activeTab: string; // filePath or MERGED_TAB
   onTabChange: (tab: string) => void;
+  onTabClose: (filePath: string) => void;
 }
 
-export function TabBar({ tabs, activeTab, onTabChange }: TabBarProps) {
-  const vscodeApi = useVsCodeApi();
+export function TabBar({ tabs, activeTab, onTabChange, onTabClose }: TabBarProps) {
   const showMerged = tabs.length >= 2;
 
   function closeTab(filePath: string, e: React.MouseEvent) {
     e.stopPropagation();
-    vscodeApi.postMessage({ type: 'closeFile', filePath });
-    // The App will receive the closeFile action and update state
-    // We trigger it here so the webview can handle it without a host round-trip
-    const event = new CustomEvent('closeFileTab', { detail: filePath });
-    window.dispatchEvent(event);
+    onTabClose(filePath);
   }
 
   return (
     <div className="tab-bar">
       {showMerged && (
         <button
-          className={`tab${activeTab === 'merged' ? ' tab-active' : ''}`}
-          onClick={() => onTabChange('merged')}
+          className={`tab${activeTab === MERGED_TAB ? ' tab-active' : ''}`}
+          onClick={() => onTabChange(MERGED_TAB)}
           title="Merged chronological view of all open files"
         >
           <span className="tab-label">Merged</span>

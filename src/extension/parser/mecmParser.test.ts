@@ -103,6 +103,24 @@ describe('parseLogContent', () => {
     expect(result.entries[0].timestampDisplay).toBe('07/01/2025 08:30:15.123');
   });
 
+  it('counts errors and warnings', () => {
+    const content = [MODERN_LINE, WARNING_LINE, ERROR_LINE, ERROR_LINE].join('\n');
+    const result = parseLogContent(content);
+    expect(result.counts).toEqual({ errors: 2, warnings: 1 });
+  });
+
+  it('keeps the first maxEntries entries and counts only those', () => {
+    const content = [WARNING_LINE, MODERN_LINE, ERROR_LINE].join('\n');
+    const result = parseLogContent(content, { maxEntries: 2 });
+    expect(result.entries.map(e => e.message)).toEqual(['Low disk space', 'Installing update']);
+    expect(result.counts).toEqual({ errors: 0, warnings: 1 });
+  });
+
+  it('treats maxEntries 0 as no limit', () => {
+    const content = [MODERN_LINE, WARNING_LINE, ERROR_LINE].join('\n');
+    expect(parseLogContent(content, { maxEntries: 0 }).entries).toHaveLength(3);
+  });
+
   it('handles multiple entries in order with correct ids', () => {
     const lines = Array.from({ length: 5 }, (_, i) =>
       `<![LOG[Message ${i}]LOG]!><time="0${i}:00:00.000+000" date="01-01-2026" component="Comp" context="" type="1" thread="${i}" file="f.cpp:${i}">`

@@ -1,3 +1,5 @@
+import type { FilterPreset } from './filterPreset.js';
+
 export enum Severity {
   Info = 1,
   Warning = 2,
@@ -20,7 +22,7 @@ export interface LogEntry {
   sourceFile: string;
   /** Execution context, usually empty string. */
   context: string;
-  /** Basename of the log file this entry came from — set by the webview for merged view. */
+  /** Basename of the log file this entry came from. Set by the webview's viewer state for the merged view. */
   logFile?: string;
 }
 
@@ -34,7 +36,7 @@ export interface AddFileMessage {
   filePath: string;
   entries: LogEntry[];
   /** Severity filter preset to apply when this file is first activated. */
-  defaultFilterPreset?: 'all' | 'warnings+' | 'errors';
+  defaultFilterPreset: FilterPreset;
   /** Number of lines skipped during parsing. */
   skippedLines?: number;
 }
@@ -45,11 +47,6 @@ export interface RefreshFileMessage {
   entries: LogEntry[];
 }
 
-export interface RemoveFileMessage {
-  type: 'removeFile';
-  filePath: string;
-}
-
 export interface ErrorMessage {
   type: 'error';
   message: string;
@@ -58,7 +55,6 @@ export interface ErrorMessage {
 export type HostToWebviewMessage =
   | AddFileMessage
   | RefreshFileMessage
-  | RemoveFileMessage
   | ErrorMessage;
 
 // ---------------------------------------------------------------------------
