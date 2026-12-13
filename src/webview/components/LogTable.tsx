@@ -114,8 +114,9 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
       onSelectRef.current?.(rows[0]?.id ?? null);
     }, [gridApi]);
 
-    // Mirror the caller's selectedId into the grid. Re-run when rows change so a
-    // selection kept across a refresh lands on the new row node.
+    // Mirror the caller's selectedId into the grid. Not keyed on `entries`:
+    // getRowId keeps selection across rowData updates, and re-applying on a
+    // refresh could undo a click whose async selectionChanged hasn't fired yet.
     useEffect(() => {
       if (!gridApi) return;
       if (selectedId === null) {
@@ -126,7 +127,7 @@ export const LogTable = forwardRef<LogTableHandle, LogTableProps>(
       if (node && !node.isSelected()) {
         node.setSelected(true, true);
       }
-    }, [gridApi, selectedId, entries]);
+    }, [gridApi, selectedId]);
 
     // Keyboard navigation: F8 / Shift+F8 → next / prev error
     //                      Alt+F8 / Shift+Alt+F8 → next / prev warning

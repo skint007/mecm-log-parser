@@ -119,8 +119,9 @@ export class LogViewerProvider {
   private async addFile(uri: vscode.Uri): Promise<void> {
     const filePath = uri.fsPath;
     const fileName = path.basename(filePath);
+    const file = this.openFiles.get(filePath);
 
-    if (!this.panel) {
+    if (!this.panel || !file) {
       return;
     }
 
@@ -132,7 +133,7 @@ export class LogViewerProvider {
           cancellable: false,
         },
         async () => {
-          const result = await this.readFile(uri);
+          const result = await this.readFile(uri, file);
           if (!result) {
             return;
           }
@@ -146,7 +147,7 @@ export class LogViewerProvider {
             defaultFilterPreset: parseFilterPreset(config.get('defaultSeverityFilter')),
             skippedLines: result.skippedLines,
           });
-          this.watch(uri);
+          this.watch(uri, file);
 
           if (result.skippedLines > 0) {
             void vscode.window.showInformationMessage(
@@ -156,8 +157,11 @@ export class LogViewerProvider {
         }
       );
     } catch (err) {
-      // Forget the file so opening it again retries the load.
-      this.openFiles.delete(filePath);
+      // Forget the file so opening it again retries the load, unless a newer
+      // open (after a panel close) has already replaced this record.
+      if (this.openFiles.get(filePath) === file) {
+        this.openFiles.delete(filePath);
+      }
       const message = err instanceof Error ? err.message : String(err);
       this.post({ type: 'error', message });
       void vscode.window.showErrorMessage(message);
@@ -166,18 +170,18 @@ export class LogViewerProvider {
 
   /**
    * Reads and parses a file, then records its stats and updates the status bar.
-   * Shared by first load and live refresh. Returns undefined when the file was
-   * closed or the panel disposed while reading.
+   * Shared by first load and live refresh. Returns undefined when `file` is no
+   * longer the open record for this path (closed, or the panel disposed and the
+   * file reopened) by the time the read finishes.
    *
    * @throws FileReadError if the file cannot be read.
    */
-  private async readFile(uri: vscode.Uri): Promise<ParseResult | undefined> {
+  private async readFile(uri: vscode.Uri, file: OpenFile): Promise<ParseResult | undefined> {
     const config = vscode.workspace.getConfiguration('mecmLogViewer');
     const content = await readLogFile(uri);
     const result = parseLogContent(content, { maxEntries: config.get<number>('maxEntries', 0) });
 
-    const file = this.openFiles.get(uri.fsPath);
-    if (!this.panel || !file) {
+    if (!this.panel || this.openFiles.get(uri.fsPath) !== file) {
       return undefined;
     }
 
@@ -187,10 +191,9 @@ export class LogViewerProvider {
   }
 
   /** Re-reads the file on change (debounced) and sends `refreshFile`. */
-  private watch(uri: vscode.Uri): void {
+  private watch(uri: vscode.Uri, file: OpenFile): void {
     const filePath = uri.fsPath;
-    const file = this.openFiles.get(filePath);
-    if (!file || file.watcher) {
+    if (file.watcher) {
       return;
     }
 
@@ -206,7 +209,7 @@ export class LogViewerProvider {
     watcher.onDidChange(() => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        this.readFile(uri).then(
+        this.readFile(uri, file).then(
           result => {
             if (result) {
               this.post({ type: 'refreshFile', filePath, entries: result.entries });

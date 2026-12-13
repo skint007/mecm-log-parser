@@ -74,9 +74,7 @@ export function viewerReducer(state: ViewerState, action: ViewerAction): ViewerS
       const entries = tagEntries(action.filePath, existing.fileName, action.entries);
       // Keep the selection if its id still exists in the refreshed file.
       const selectionLost =
-        state.selectedId !== null &&
-        isFromFile(state.selectedId, action.filePath) &&
-        !entries.some(e => e.id === state.selectedId);
+        hasEntry(existing.entries, state.selectedId) && !hasEntry(entries, state.selectedId);
       return {
         ...state,
         files: new Map(state.files).set(action.filePath, { ...existing, entries }),
@@ -85,6 +83,7 @@ export function viewerReducer(state: ViewerState, action: ViewerAction): ViewerS
     }
 
     case 'closeFile': {
+      const closed = state.files.get(action.filePath);
       const files = new Map(state.files);
       files.delete(action.filePath);
       return {
@@ -92,10 +91,7 @@ export function viewerReducer(state: ViewerState, action: ViewerAction): ViewerS
         files,
         activeTab:
           state.activeTab === action.filePath ? nextTabAfterClose(files) : state.activeTab,
-        selectedId:
-          state.selectedId !== null && isFromFile(state.selectedId, action.filePath)
-            ? null
-            : state.selectedId,
+        selectedId: closed && hasEntry(closed.entries, state.selectedId) ? null : state.selectedId,
       };
     }
 
@@ -154,8 +150,8 @@ function tagEntries(filePath: string, fileName: string, entries: LogEntry[]): Lo
   return entries.map(e => ({ ...e, id: `${filePath}:${e.id}`, logFile: fileName }));
 }
 
-function isFromFile(id: string, filePath: string): boolean {
-  return id.startsWith(`${filePath}:`);
+function hasEntry(entries: LogEntry[], id: string | null): boolean {
+  return id !== null && entries.some(e => e.id === id);
 }
 
 function nextTabAfterClose(remaining: ReadonlyMap<string, OpenFile>): string {
