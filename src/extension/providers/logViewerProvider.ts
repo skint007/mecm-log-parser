@@ -3,6 +3,7 @@ import * as path from 'path';
 import { readLogFile } from '../utils/fileHandler.js';
 import { parseLogContent } from '../parser/mecmParser.js';
 import { Severity } from '../../shared/types.js';
+import { parseFilterPreset } from '../../shared/filterPreset.js';
 import type {
   HostToWebviewMessage,
   WebviewToHostMessage,
@@ -131,7 +132,6 @@ export class LogViewerProvider {
         async () => {
           const config = vscode.workspace.getConfiguration('mecmLogViewer');
           const maxEntries = config.get<number>('maxEntries', 0);
-          const defaultSeverityFilter = config.get<string>('defaultSeverityFilter', 'all');
 
           const content = await readLogFile(uri);
           let { entries, skippedLines } = parseLogContent(content);
@@ -147,10 +147,7 @@ export class LogViewerProvider {
           });
           this.updateStatusBar();
 
-          const defaultFilterPreset: 'all' | 'warnings+' | 'errors' =
-            defaultSeverityFilter === 'warnings+' || defaultSeverityFilter === 'errors'
-              ? defaultSeverityFilter
-              : 'all';
+          const defaultFilterPreset = parseFilterPreset(config.get('defaultSeverityFilter'));
 
           const msg: HostToWebviewMessage = {
             type: 'addFile',

@@ -1,4 +1,4 @@
-import type { FilterPreset } from './LogTable.js';
+import { FILTER_PRESETS, type FilterPreset } from '../../shared/filterPreset.js';
 
 interface ToolbarProps {
   fileName: string;
@@ -12,11 +12,14 @@ interface ToolbarProps {
   onExportCsv: () => void;
 }
 
-const PRESETS: { label: string; value: FilterPreset }[] = [
-  { label: 'All', value: 'all' },
-  { label: 'Warnings+', value: 'warnings+' },
-  { label: 'Errors', value: 'errors' },
-];
+// Keyed by preset so adding one to FILTER_PRESETS fails the build until it has a label.
+const PRESET_LABELS: Record<FilterPreset, string> = {
+  all: 'All',
+  'warnings+': 'Warnings+',
+  errors: 'Errors',
+};
+
+const PRESETS = FILTER_PRESETS.map(value => ({ value, label: PRESET_LABELS[value] }));
 
 export function Toolbar({
   fileName,

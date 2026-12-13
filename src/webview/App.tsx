@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import type { HostToWebviewMessage, LogEntry } from '../shared/types.js';
 import { Severity } from '../shared/types.js';
 import { useReadySignal, useVsCodeApi } from './hooks/useVsCodeApi.js';
-import { LogTable, type LogTableHandle, type FilterPreset } from './components/LogTable.js';
+import type { FilterPreset } from '../shared/filterPreset.js';
+import { LogTable, type LogTableHandle } from './components/LogTable.js';
 import { Toolbar } from './components/Toolbar.js';
 import { TabBar, type FileTab } from './components/TabBar.js';
 import { EntryDetail } from './components/EntryDetail.js';
@@ -49,11 +50,7 @@ export function App() {
           id: `${msg.filePath}:${e.id}`,
           logFile: msg.fileName,
         }));
-        const defaultFilterPreset: FilterPreset = (
-          msg.defaultFilterPreset === 'warnings+' || msg.defaultFilterPreset === 'errors'
-            ? msg.defaultFilterPreset
-            : 'all'
-        );
+        const { defaultFilterPreset } = msg;
         const isFirstFile = files.size === 0;
         setFiles(prev => {
           const next = new Map(prev);

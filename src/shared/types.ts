@@ -1,3 +1,5 @@
+import type { FilterPreset } from './filterPreset.js';
+
 export enum Severity {
   Info = 1,
   Warning = 2,
@@ -34,7 +36,7 @@ export interface AddFileMessage {
   filePath: string;
   entries: LogEntry[];
   /** Severity filter preset to apply when this file is first activated. */
-  defaultFilterPreset?: 'all' | 'warnings+' | 'errors';
+  defaultFilterPreset: FilterPreset;
   /** Number of lines skipped during parsing. */
   skippedLines?: number;
 }

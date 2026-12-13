@@ -19,6 +19,7 @@ import {
 } from 'ag-grid-community';
 import type { LogEntry } from '../../shared/types.js';
 import { Severity } from '../../shared/types.js';
+import type { FilterPreset } from '../../shared/filterPreset.js';
 import { SeverityBadge } from './SeverityBadge.js';
 
 // AG Grid 33 requires explicit module registration.
@@ -51,8 +52,6 @@ function applyVsCodeTheme(el: HTMLElement) {
     el.style.setProperty(prop, value);
   }
 }
-
-export type FilterPreset = 'all' | 'warnings+' | 'errors';
 
 export interface LogTableHandle {
   exportCsv(): void;
