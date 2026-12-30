@@ -2,7 +2,7 @@
   "name": "mecm-log-parser",
   "displayName": "MECM Log Viewer",
   "description": "Parse and display MECM/SCCM log files in an interactive AG Grid table.",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "publisher": "skint007",
   "license": "MIT",
   "repository": {
